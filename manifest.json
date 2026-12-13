@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Marketplace Search",
-  "version": "1.1.0",
-  "description": "Accurate Facebook Marketplace search: several searches at once, title rules, real distance, no ads, knockoff/faulty flags.",
+  "version": "2.0.0",
+  "description": "Upgrades Facebook Marketplace search in place: required words, real distance on every card, nearest first, no ads.",
   "minimum_chrome_version": "111",
   "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
   "action": {

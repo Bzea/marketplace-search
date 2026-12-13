@@ -88,7 +88,11 @@
   function requiredWords(query) {
     if (CFG.titleMatch === 'off') return [];
     if (CFG.titleMatch === 'all') return words(query).map(stem).filter((w) => w.length >= 2);
-    const req = new URLSearchParams(location.search).get(REQ_PARAM) || '';
+    // Quoted words come from our own URL param after a full page load, or straight from the
+    // search in the URL when Facebook switched to a new search without reloading the page.
+    const sp = new URLSearchParams(location.search);
+    const req = sp.get(REQ_PARAM)
+      || [...(sp.get('query') || '').matchAll(/["“”]([^"“”]+)["“”]/g)].map((m) => m[1]).join('|');
     return req.split('|').flatMap(words).map(stem).filter((w) => w.length >= 2);
   }
 
@@ -230,15 +234,28 @@
     while (el && el.parentElement && el.parentElement.children.length < 8) el = el.parentElement;
     return el && el.parentElement ? el : null;
   }
+  // Card text as shown (price, title, place), without the line content.js adds.
+  const cardText = (a) => [...a.querySelectorAll('span')].filter((s) => s.childElementCount === 0 && !s.closest('[data-mp-badge]')).map((s) => s.textContent).join(' ');
   function cleanDom() {
     if (!isSearchPath()) return;
     scanEmbedded();
-    if (rejectIds.size) {
-      document.querySelectorAll('a[href*="/marketplace/item/"]').forEach((a) => {
-        const m = a.getAttribute('href').match(/\/marketplace\/item\/(\d+)/);
-        if (m && rejectIds.has(m[1])) { const c = gridCell(a); if (c) c.style.display = 'none'; }
-      });
-    }
+    // Also check each card on screen: when Facebook switches to a new search without reloading,
+    // the first results arrive in its page-navigation data, which the request filter above never sees.
+    const req = requiredWords(currentQuery);
+    document.querySelectorAll('a[href*="/marketplace/item/"]').forEach((a) => {
+      const c = gridCell(a);
+      if (!c) return;
+      const m = a.getAttribute('href').match(/\/marketplace\/item\/(\d+)/);
+      let reject = !!(m && rejectIds.has(m[1]));
+      const text = cardText(a);
+      if (!reject && text.trim()) {
+        const t = norm(text), tStems = words(text).map(stem);
+        reject = CFG.excludeWords.some((w) => w && t.includes(norm(w))) || !req.every((w) => hasWord(tStems, w));
+      }
+      // data-mp-fix marks cards hidden here; content.js marks its own with data-mp-hidden.
+      if (reject) { if (!c.dataset.mpFix) c.dataset.mpFix = '1'; if (c.style.display !== 'none') c.style.display = 'none'; }
+      else if (c.dataset.mpFix) { delete c.dataset.mpFix; if (!c.dataset.mpHidden) c.style.display = ''; } // a reused card that now matches
+    });
     if (CFG.hideAds) {
       document.querySelectorAll('span, div').forEach((e) => {
         if (e.childElementCount === 0 && /^​?\s*(Ad|Sponsored)$/.test(e.textContent.trim())) {
