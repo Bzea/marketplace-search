@@ -6,6 +6,7 @@ A Chrome/Edge extension that makes Facebook Marketplace search usable:
 - **Strict title rules.** Comma = and, `|` = or. Fuzzy matches and other brands are dropped.
 - **Real distance.** Each listing's map location is looked up, so results sort by actual distance from you, and the max distance is a hard limit.
 - **No ads.** Sponsored results are skipped.
+- **Cleans up Facebook's own search page too:** quote the words that must be in the title, e.g. `"vw polo gti"`, and the rest (and every ad) is hidden.
 - **Flags** for knockoffs ("compatible", "for Makita battery"), refurbished, skin-only and faulty listings, plus **New** for listings that weren't there the last time you ran the same search.
 
 ## Install
@@ -69,6 +70,36 @@ Not measured: listings Facebook never returned for any of the four searches. Rep
 
 It uses your logged-in session and sends requests at a measured pace (0.7 s between search pages, 2 lookups at a time). That's automated access, which is against Facebook's terms. Heavy use could get the account rate-limited or asked to verify. It only runs when you press Search.
 
+## Facebook's own search page
+
+The extension also cleans up Facebook's normal Marketplace search page, in place, with no panel involved:
+
+- **Required words:** put the words that must be in the title in quotes, e.g. `"vw polo gti"` or `"makita" 18v battery`. Listings without them in the title are hidden. The quotes are removed before Facebook sees the search (Facebook returns fewer results for quoted searches). Searches without quotes are only cleaned of ads.
+- **No ads:** sponsored results are removed.
+- **Local pickup only:** shipped-only listings are removed.
+
+The first search after typing takes one extra reload while it moves the quoted words into the page address (`mpreq=`) and adds `exact=true&deliveryMethod=local_pick_up`.
+
+Leave the sort on Facebook's default, **Suggested**; see "Why it searches this way" below.
+
+With strict words, few listings may be left, and Facebook keeps loading more pages in the background as you scroll. That's normal; it stops when Facebook runs out of results.
+
+**Settings** are in the `CFG` block at the top of `src/fixer.js`. After changing one, click the reload arrow on the extension's card in `chrome://extensions`, then reload Facebook.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `titleMatch` | `'quoted'` | `'quoted'`: quoted words required. `'all'`: every search word required (strict; drops "Makita Battery 6a" for "makita 18v battery"). `'off'` |
+| `hideAds` | `true` | Removes sponsored results |
+| `excludeWords` | `[]` | e.g. `['skin only', 'parts only']` |
+| `allowCities` | `[]` | e.g. `['Springfield']`. Drops far-off outliers from other towns. Facebook labels a whole metro area with the main city's name, so this can't narrow it to nearby suburbs |
+| `localPickupOnly` | `true` | Removes shipped-only listings |
+| `sort` | `null` | `null` = Suggested (recommended). `'DISTANCE_ASCEND'` = nearest first, which makes results much looser (see below) |
+| `radiusKm` | `null` | Facebook treats this loosely (see below) |
+| `exactMatch` | `true` | Facebook's exact-match setting. Changed results in 1 of 13 test searches; harmless |
+| `debug` | `false` | Logs what was removed to the console |
+
+**Tested 2026-12-13** on the real search page for `"vw polo gti"`. Of Facebook's 24 first-screen results, 2 stayed, both with VW Polo GTI in the title (the Golfs were hidden). Facebook then loaded 11 more pages while scrolling; the fixer removed every listing in them, so no non-matching listings or ads appeared.
+
 ## How it works
 
 | File | Runs | Does |
@@ -76,6 +107,7 @@ It uses your logged-in session and sends requests at a measured pace (0.7 s betw
 | `manifest.json` | | Extension settings. Only asks for access to `www.facebook.com` and its own storage. |
 | `src/content.js` | on facebook.com, in the extension's sandbox | The panel, the searches, matching, distance and flags. Saves the form and a 24-hour cache of listing details in the extension's storage (Facebook can't clear it; entries older than a week are deleted). |
 | `src/page.js` | inside Facebook's page | Watches Facebook's own requests for the current request format, so the panel keeps working when Facebook changes it. Also sends requests from the page if the panel can't send them itself. |
+| `src/fixer.js` | inside Facebook's page, from the start of page load | Cleans up Facebook's own search page: quoted required words, no ads, local pickup only. |
 | `src/background.js` | in the background | The toolbar button. |
 
 Requests go only to `www.facebook.com`, using your logged-in session, and only when you press **Search**. Nothing is sent anywhere else.
