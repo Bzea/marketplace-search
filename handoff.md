@@ -1,12 +1,12 @@
 # Handoff: Marketplace Search
 
-Updated 2026-12-13 (2.1.0).
+Updated 2026-12-13 (2.1.1).
 
 ## State
 
 - Chrome/Edge MV3 extension, version 2.0.0. It upgrades Facebook's own Marketplace search page in place; the separate search panel is gone (D-007). Private repo: https://github.com/Bzea/marketplace-search (branch `main`, pushed). Local copy: `D:\Projects\marketplace-search`.
 - The user has it installed with **Load unpacked**. Version 1.1.0 (with the panel) ran fine in their Chrome; 2.0.0 is untested as installed.
-- Version 2.1.0 (options page for the fixer, D-010) is merged into `main` and pushed.
+- Version 2.1.1: 2.1.0 (options page for the fixer, D-010) plus the loop fix in D-011. Merged into `main` and pushed.
 - Files:
   - `manifest.json`
   - `src/content.js`: isolated world. Looks up the cards on Facebook's search page, adds a distance/condition/flags line to each, orders them with CSS `order` (nearest first), hides far/sold/flagged ones (`data-mp-hidden`), and draws a settings bar (shadow DOM) above Facebook's results grid. Settings are in storage key `enh`.
@@ -31,6 +31,7 @@ Updated 2026-12-13 (2.1.0).
 - 2.1.0 settings handoff: checked in Node with stubbed DOM/XHR (`vm` contexts for the two worlds, running the real `fixer-settings.js`, `content.js` and `fixer.js`). 14 checks passed: both load orders, a search request held until settings arrive and then rewritten, response filtering, the loop guard, switched off (hooks removed, request untouched), and the 5 s give-up.
 - 2.1.0 options page: tested in the pane from `127.0.0.1`. A wrapper page defined a localStorage-backed `chrome.storage` and then loaded `options.html`'s body and scripts. Saving, list clean-up, the on/off switch greying the fields, reload, and Restore defaults all worked.
 - 2.1.0 on Facebook (scripts injected into a logged-in search page, as for 2.0.0): the settings reached the fixer, a `ryobi` search showed only Ryobi cards (9 of 9 checked), and the "More settings" link was in the bar.
+- 2.1.1 loop fix, on Facebook (scripts injected): with a stand-in for another extension's XHR hook, 2.1.0 overflowed the stack and 2.1.1 didn't; without it, 2.1.1 filtered all 6 search replies while scrolling, with no errors (D-011).
 - 2.1.0 stub search page: a page served from `127.0.0.1:8765/marketplace/search/`. It had 9 listing cards in a flex grid, an ad cell, and Facebook-style embedded JSON. It loaded the real `page.js`, `fixer.js`, `fixer-settings.js` and `content.js` in manifest order, with a localStorage-backed `chrome` stand-in (5 ms async get), all in one world. Results:
   - Defaults, opened with `query="vw polo gti"`: one redirect to `?query=vw+polo+gti&mpreq=vw+polo+gti&exact=true&deliveryMethod=local_pick_up` (2 page loads, no loop). Settings reached the fixer 6 ms after `mp-fix:ask`. The 5 non-Polo cards and the ad were hidden.
   - The bar's **More settings** link sent `mp-search:options`.
@@ -71,6 +72,10 @@ Updated 2026-12-13 (2.1.0).
   - Considered and not used: a copy in facebook.com `localStorage` (stale for one page load, and Facebook can clear it), and dynamically registered scripts (MV3 can't register inline code). A floating-button switch was built against 1.1.0 and dropped with the panel.
   - Trade-off: the redirect now happens a few ms into the page load instead of synchronously. The settings are visible to Facebook's page through the event (noted in the README under Risks).
   - Replaces: D-003's "settings stay in its `CFG` block".
+
+- **D-011** (2.1.1) The fixer's `response`/`responseText` override reads the real value by taking its own property off the request for the moment it reads, and a read that comes back in while one is running gets the plain value.
+  - Why: the installed 2.1.0 hit "Uncaught RangeError: Maximum call stack size exceeded" at `fixer.js` line 200 (the `response` getter) on a search page in the user's Chrome. Facebook's own code only reads `responseText`, so another extension's XHR hook was almost certainly in the loop. Which one is not known. A stand-in hook that loads first and whose `responseText` returns `this.response` reproduced the error with the 2.1.0 code: 9712 nested reads, and scrolling stopped loading results. With the fix there were no errors, the hook was never re-entered, and all 6 search replies were still filtered.
+  - Replaces: reading through descriptors copied from `XMLHttpRequest.prototype` at start-up, which may already be another script's getters.
 
 ## Open questions
 

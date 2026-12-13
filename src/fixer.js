@@ -175,8 +175,6 @@
 
   const P = XMLHttpRequest.prototype;
   const origOpen = P.open, origSend = P.send;
-  const rtDesc = Object.getOwnPropertyDescriptor(P, 'responseText');
-  const rDesc = Object.getOwnPropertyDescriptor(P, 'response');
   const held = new Map(); // search requests sent before the settings arrived: xhr -> body
 
   function sendSearch(xhr, body) {
@@ -184,21 +182,40 @@
     if (!r) return origSend.call(xhr, body);
     currentQuery = r.query || currentQuery;
     const query = r.query;
-    let cache = null;
-    // Hold back partial reads; hand over the filtered result once the response is complete.
-    const get = () => {
-      if (xhr.readyState !== 4) return '';
+    let cache = null, inside = false;
+    // The value as if this override weren't there. Our property is taken off while it's read, so
+    // another extension's XHR hook that reads xhr.response / xhr.responseText itself can't loop
+    // back into ours (that looped until "Maximum call stack size exceeded" in a user's Chrome).
+    const underlying = (prop) => {
+      const mine = Object.getOwnPropertyDescriptor(xhr, prop);
+      delete xhr[prop];
+      try { return xhr[prop]; } finally { if (mine) Object.defineProperty(xhr, prop, mine); }
+    };
+    const filtered = () => {
       if (cache === null) {
-        const raw = rtDesc.get.call(xhr);
+        const raw = underlying('responseText');
         try { cache = filterText(raw, query); } catch (e) { cache = raw; }
       }
       return cache;
     };
-    Object.defineProperty(xhr, 'responseText', { configurable: true, get });
-    Object.defineProperty(xhr, 'response', {
+    const isText = () => xhr.responseType === '' || xhr.responseType === 'text';
+    // Hold back partial reads; hand over the filtered result once the response is complete.
+    // A read that comes back in while one is running gets the plain value.
+    const override = (prop, pick) => ({
       configurable: true,
-      get() { return (xhr.responseType === '' || xhr.responseType === 'text') ? get() : rDesc.get.call(xhr); },
+      get() {
+        if (inside) return underlying(prop);
+        inside = true;
+        try { return pick(); } catch (e) { return underlying(prop); } finally { inside = false; }
+      },
     });
+    try {
+      Object.defineProperty(xhr, 'responseText', override('responseText', () => (xhr.readyState !== 4 ? '' : filtered())));
+      Object.defineProperty(xhr, 'response', override('response', () => (!isText() ? underlying('response') : xhr.readyState !== 4 ? '' : filtered())));
+    } catch (e) {
+      // Another script made these properties unchangeable: send it as it is; the cards on screen are still checked.
+      try { delete xhr.responseText; delete xhr.response; } catch (e2) { /* ignore */ }
+    }
     return origSend.call(xhr, r.body);
   }
   function ourOpen(method, url, async) {
