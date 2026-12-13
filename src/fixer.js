@@ -237,13 +237,28 @@
 
   // ---------- First screen of results (embedded in the page HTML) ----------
   const rejectIds = new Set();
+  let scanGen = 1;
+  // A search typed while already on Marketplace changes the address without reloading. Forget what
+  // was rejected for the previous search, take the new search words from the address, and check
+  // the page's listing data again against them.
+  const searchOf = () => { const sp = new URLSearchParams(location.search); return (sp.get('query') || '') + '|' + (sp.get(REQ_PARAM) || ''); };
+  let lastSearch = searchOf();
+  function checkSearchChange() {
+    const now = searchOf();
+    if (now === lastSearch) return;
+    lastSearch = now;
+    rejectIds.clear();
+    scanGen++;
+    currentQuery = new URLSearchParams(location.search).get('query') || currentQuery;
+    log('new search in the page:', currentQuery);
+  }
   function scanEmbedded() {
     document.querySelectorAll('script[type="application/json"]').forEach((s) => {
-      if (s.__mpSeen) return;
+      if (s.__mpSeen === scanGen) return;
       const t = s.textContent;
       if (t.indexOf('marketplace_search') === -1) return;
       let j; try { j = JSON.parse(t); } catch (e) { return; } // still streaming in; try again next pass
-      s.__mpSeen = true;
+      s.__mpSeen = scanGen;
       (function walk(o, d) {
         if (!o || typeof o !== 'object' || d > 40) return;
         if (o.marketplace_search && o.marketplace_search.feed_units && Array.isArray(o.marketplace_search.feed_units.edges)) {
@@ -265,6 +280,7 @@
   const cardText = (a) => [...a.querySelectorAll('span')].filter((s) => s.childElementCount === 0 && !s.closest('[data-mp-badge]')).map((s) => s.textContent).join(' ');
   function cleanDom() {
     if (state !== 'on' || !isSearchPath()) return;
+    checkSearchChange();
     scanEmbedded();
     // Also check each card on screen: when Facebook switches to a new search without reloading,
     // the first results arrive in its page-navigation data, which the request filter above never sees.

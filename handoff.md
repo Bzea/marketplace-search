@@ -1,12 +1,12 @@
 # Handoff: Marketplace Search
 
-Updated 2026-12-13 (2.0.0; 2.1.0 settings page on branch `claude/silly-hawking-25bbb9`).
+Updated 2026-12-13 (2.1.0).
 
 ## State
 
 - Chrome/Edge MV3 extension, version 2.0.0. It upgrades Facebook's own Marketplace search page in place; the separate search panel is gone (D-007). Private repo: https://github.com/Bzea/marketplace-search (branch `main`, pushed). Local copy: `D:\Projects\marketplace-search`.
 - The user has it installed with **Load unpacked**. Version 1.1.0 (with the panel) ran fine in their Chrome; 2.0.0 is untested as installed.
-- Version 2.1.0 (options page for the fixer, D-010) is on branch `claude/silly-hawking-25bbb9`, rebased onto 2.0.0 (`4e6251a`). Not merged or pushed.
+- Version 2.1.0 (options page for the fixer, D-010) is merged into `main` and pushed.
 - Files:
   - `manifest.json`
   - `src/content.js`: isolated world. Looks up the cards on Facebook's search page, adds a distance/condition/flags line to each, orders them with CSS `order` (nearest first), hides far/sold/flagged ones (`data-mp-hidden`), and draws a settings bar (shadow DOM) above Facebook's results grid. Settings are in storage key `enh`.
@@ -30,6 +30,7 @@ Updated 2026-12-13 (2.0.0; 2.1.0 settings page on branch `claude/silly-hawking-2
 - Another session may already run a test server on port 8765; use another port.
 - 2.1.0 settings handoff: checked in Node with stubbed DOM/XHR (`vm` contexts for the two worlds, running the real `fixer-settings.js`, `content.js` and `fixer.js`). 14 checks passed: both load orders, a search request held until settings arrive and then rewritten, response filtering, the loop guard, switched off (hooks removed, request untouched), and the 5 s give-up.
 - 2.1.0 options page: tested in the pane from `127.0.0.1`. A wrapper page defined a localStorage-backed `chrome.storage` and then loaded `options.html`'s body and scripts. Saving, list clean-up, the on/off switch greying the fields, reload, and Restore defaults all worked.
+- 2.1.0 on Facebook (scripts injected into a logged-in search page, as for 2.0.0): the settings reached the fixer, a `ryobi` search showed only Ryobi cards (9 of 9 checked), and the "More settings" link was in the bar.
 - 2.1.0 stub search page: a page served from `127.0.0.1:8765/marketplace/search/`. It had 9 listing cards in a flex grid, an ad cell, and Facebook-style embedded JSON. It loaded the real `page.js`, `fixer.js`, `fixer-settings.js` and `content.js` in manifest order, with a localStorage-backed `chrome` stand-in (5 ms async get), all in one world. Results:
   - Defaults, opened with `query="vw polo gti"`: one redirect to `?query=vw+polo+gti&mpreq=vw+polo+gti&exact=true&deliveryMethod=local_pick_up` (2 page loads, no loop). Settings reached the fixer 6 ms after `mp-fix:ask`. The 5 non-Polo cards and the ad were hidden.
   - The bar's **More settings** link sent `mp-search:options`.
@@ -81,7 +82,7 @@ Updated 2026-12-13 (2.0.0; 2.1.0 settings page on branch `claude/silly-hawking-2
 - **O-006** A search typed while already on Marketplace sends the quotes to Facebook as typed (no reload to strip them), so Facebook may return a few fewer results. The cards are still filtered correctly.
 
 - **O-007** 2.1.0 is untested as an installed extension and on real Facebook (the live test was skipped; see "How things were tested"). Also unmeasured: how long `chrome.storage.local.get` takes at `document_start`, which sets how far into the page load the fixer's one redirect happens.
-- **O-008** (seen on 2.0.0 code, not caused by 2.1.0) `fixer.js` never clears `rejectIds`, the listing IDs it rejected from the first page's embedded results. After a search typed in-page, a listing rejected for the first search stays hidden even when it matches the new one. Seen on the stub page: after `"vw polo gti"`, a pushState to `"vw golf"` left "VW Golf R" hidden. Possible fix: reset `rejectIds` (and `s.__mpSeen`) when `location.search` changes.
+- **O-008** Closed 2026-12-13: `fixer.js` now forgets its rejected listings and re-checks the page's listing data when the search in the address changes (`checkSearchChange`). Tested on Facebook: after a first search for `ryobi`, typing `"makita" drill` showed 4 of the 5 Makita listings the first search had hidden (the fifth was hidden by its own flag), and no Makita card stayed hidden by the fixer.
 
 ## Ideas not started
 
