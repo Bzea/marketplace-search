@@ -1,24 +1,26 @@
-// Marketplace Search: a more accurate search panel for Facebook Marketplace.
-// Paste into a Requestly "Insert Script" rule (JS, URL contains "facebook.com").
-// Also works as a Tampermonkey/Violentmonkey userscript (@match https://www.facebook.com/*, @grant none).
+// Marketplace Search: content script. Runs on facebook.com pages in the extension's own sandbox
+// and draws the search panel. page.js (inside the page) reports Facebook's request format to it.
 //
 // How it works:
 //   1. Runs each of your search lines through Facebook's own search, in "Suggested" order
 //      (tested: far more relevant than "nearest first"), local pickup only.
-//   2. Keeps listings whose title has your required words; drops excluded words.
+//   2. Keeps listings whose title matches your rule (comma = and, | = or); drops excluded words.
 //   3. Looks up each remaining listing for its map location, description and condition
-//      (cached for 24 hours, so repeat searches are fast).
+//      (cached for 24 hours in the extension's storage, so repeat searches are fast).
 //   4. Sorts by real distance from you and flags "compatible"/refurbished, skin-only and faulty listings.
 //
-// Uses your logged-in Facebook session from this page. Runs only when you press Search.
+// Uses your logged-in Facebook session. Runs only when you press Search.
 // Built against Facebook's web app as of 2026-11-16. Facebook changes these internals without notice.
 
 (function () {
   'use strict';
-  if (window.__mpSearchLoaded) return;
-  window.__mpSearchLoaded = true;
+  const de = document.documentElement;
+  if (!de || de.dataset.mpSearch) return;
+  de.dataset.mpSearch = '1';
 
-  // ---------- Facebook request details (captured live; these are fallbacks) ----------
+  class FbError extends Error {} // problems worth showing the user as-is
+
+  // ---------- Facebook request details (captured live when possible; these are fallbacks) ----------
   const SEARCH_NAME = 'CometMarketplaceSearchContentPaginationQuery';
   const PDP_NAME = 'MarketplacePDPContainerQuery';
   const FALLBACK = {
@@ -27,51 +29,50 @@
     pdpVars: {"enableJobEmployerActionBar":false,"enableJobSeekerActionBar":false,"feedbackSource":56,"feedLocation":"MARKETPLACE_MEGAMALL","referralCode":"null","referralSurfaceString":"search","scale":1,"shouldFetchLoggedOutSimilarListings":false,"targetId":"","useDefaultActor":false,"__relay_internal__pv__MarketplacePDPShouldUseListingRevamprelayprovider":false,"__relay_internal__pv__MarketplacePDPCometSimilarListingsrelayprovider":false,"__relay_internal__pv__MarketplacePDPShouldShowRelatedSearchesrelayprovider":true,"__relay_internal__pv__MarketplacePDPShouldShowLoggedOutSellerTrustrelayprovider":false,"__relay_internal__pv__ShouldUpdateMarketplaceBoostListingBoostedStatusrelayprovider":false,"__relay_internal__pv__MarketplacePDPShouldFetchSellerInforelayprovider":false,"__relay_internal__pv__MarketplacePDPIsLoggedOutrelayprovider":false,"__relay_internal__pv__GeminiUFISaveToKnowledgeHubGKrelayprovider":false,"__relay_internal__pv__CometUFIShareActionMigrationrelayprovider":true,"__relay_internal__pv__GHLShouldChangeSponsoredDataFieldNamerelayprovider":true,"__relay_internal__pv__GHLShouldChangeAdIdFieldNamerelayprovider":true,"__relay_internal__pv__CometUFI_dedicated_comment_routable_dialog_gkrelayprovider":true,"__relay_internal__pv__CometUFICommentAutoTranslationTyperelayprovider":"AUTO_TRANSLATE","__relay_internal__pv__IsWorkUserrelayprovider":false,"__relay_internal__pv__CometUFICommentAvatarStickerAnimatedImagerelayprovider":false,"__relay_internal__pv__CometUFICommentActionLinksRewriteEnabledrelayprovider":false,"__relay_internal__pv__CometUFICommentActionLinkStableIDsrelayprovider":false,"__relay_internal__pv__CometUFIReactionsEnableShortNamerelayprovider":false,"__relay_internal__pv__CometUFISingleLineUFIrelayprovider":true,"__relay_internal__pv__MarketplacePDPShouldShowBSGRecommendationsrelayprovider":false,"__relay_internal__pv__MarketplacePDPJobShouldShowSharedGroupsSectionrelayprovider":false,"__relay_internal__pv__MarketplacePDPJobIsShareToGroupsEnabledOnCometrelayprovider":false,"__relay_internal__pv__MarketplacePDPShouldShowFAQrelayprovider":false,"__relay_internal__pv__MarketplacePDPShouldShowRelatedCategoriesrelayprovider":false,"__relay_internal__pv__MarketplacePDPShouldShowSupportFooterrelayprovider":false},
   };
   const RADII = [1, 2, 5, 10, 20, 40, 60, 80, 100, 250, 500];
-  const CACHE_MS = 24 * 3600 * 1000;
-  const SEARCH_DELAY_MS = 700;   // between search pages
-  const LOOKUP_DELAY_MS = 350;   // between listing lookups, per worker
+  const CACHE_MS = 24 * 3600 * 1000;      // listing details are re-checked after a day
+  const PRUNE_MS = 7 * 24 * 3600 * 1000;  // and deleted from storage after a week
+  const SEARCH_DELAY_MS = 700;            // between search pages
+  const LOOKUP_DELAY_MS = 350;            // between listing lookups, per worker
   const LOOKUP_WORKERS = 2;
 
-  // ---------- storage (IndexedDB: Facebook wipes unknown localStorage keys) ----------
-  const db = (() => {
-    let p;
-    const open = () => p || (p = new Promise((res, rej) => {
-      const r = indexedDB.open('mp-search', 1);
-      r.onupgradeneeded = () => { r.result.createObjectStore('kv'); r.result.createObjectStore('listings'); };
-      r.onsuccess = () => res(r.result);
-      r.onerror = () => rej(r.error);
-    }));
-    const op = (store, mode, fn) => open().then((d) => new Promise((res, rej) => {
-      const tx = d.transaction(store, mode); const req = fn(tx.objectStore(store));
-      tx.oncomplete = () => res(req && req.result); tx.onerror = () => rej(tx.error);
-    }));
-    return {
-      get: (s, k) => op(s, 'readonly', (st) => st.get(k)).catch(() => undefined),
-      put: (s, k, v) => op(s, 'readwrite', (st) => st.put(v, k)).catch(() => undefined),
-      del: (s, k) => op(s, 'readwrite', (st) => st.delete(k)).catch(() => undefined),
-    };
-  })();
-
-  // ---------- watch Facebook's own requests for a session template and current request IDs ----------
-  let commonBody = null;
-  let readyResolve; const ready = new Promise((r) => { readyResolve = r; });
-  const XP = XMLHttpRequest.prototype, oOpen = XP.open, oSend = XP.send;
-  XP.open = function (m, u) { this.__mpsUrl = String(u); return oOpen.apply(this, arguments); };
-  XP.send = function (b) {
-    try {
-      if (this.__mpsUrl && this.__mpsUrl.indexOf('/api/graphql') !== -1 && typeof b === 'string') {
-        const p = new URLSearchParams(b);
-        if (p.get('fb_dtsg')) { commonBody = b; readyResolve(); }
-        const name = p.get('fb_api_req_friendly_name');
-        if (name === SEARCH_NAME || name === PDP_NAME) {
-          const vars = JSON.parse(p.get('variables'));
-          db.put('kv', name === SEARCH_NAME ? 'searchTpl' : 'pdpTpl', { doc: p.get('doc_id'), vars, at: Date.now() });
-        }
-      }
-    } catch (e) { /* never break Facebook */ }
-    return oSend.apply(this, arguments);
+  // ---------- storage (the extension's own; Facebook can't clear it) ----------
+  // After the extension is updated or reloaded, content scripts already in open tabs lose access to it.
+  const RELOAD_MSG = 'Marketplace Search was updated or reloaded. Reload this page to keep using it.';
+  const area = () => {
+    if (!chrome.runtime || !chrome.runtime.id) throw new FbError(RELOAD_MSG);
+    return chrome.storage.local;
   };
+  const store = {
+    get: async (k) => (await area().get(k))[k],
+    put: async (k, v) => area().set({ [k]: v }),
+    del: async (k) => area().remove(k),
+  };
+  let pruned = false;
+  async function pruneCache() {
+    if (pruned) return; pruned = true;
+    try {
+      const all = await area().get(null), now = Date.now();
+      const old = Object.keys(all).filter((k) => k.indexOf('L:') === 0 && (!all[k] || now - all[k].at > PRUNE_MS));
+      if (old.length) await area().remove(old);
+    } catch (e) { /* not important */ }
+  }
 
+  // ---------- Facebook's own requests, as reported by page.js ----------
+  let commonBody = null;
+  document.addEventListener('mp-search:seen', (ev) => {
+    try {
+      const body = JSON.parse(ev.detail).body;
+      if (typeof body !== 'string') return;
+      const p = new URLSearchParams(body);
+      if (p.get('fb_dtsg')) commonBody = body;
+      const name = p.get('fb_api_req_friendly_name'), doc = p.get('doc_id') || '';
+      if ((name === SEARCH_NAME || name === PDP_NAME) && /^\d+$/.test(doc)) {
+        store.put(name === SEARCH_NAME ? 'searchTpl' : 'pdpTpl', { doc, vars: JSON.parse(p.get('variables')), at: Date.now() }).catch(() => {});
+      }
+    } catch (e) { /* ignore anything malformed */ }
+  });
+
+  // Session token read from the page itself, for when page.js hasn't seen a request yet.
   function fallbackBody() {
     const html = [...document.querySelectorAll('script[type="application/json"]')].map((s) => s.textContent).join('\n');
     const dtsg = (html.match(/"DTSGInitialData",\[\],\{"token":"([^"]+)"/) || [])[1];
@@ -81,12 +82,41 @@
     return new URLSearchParams({ av: user, __user: user, __a: '1', fb_dtsg: dtsg, lsd: lsd || '', __comet_req: '15' }).toString();
   }
 
-  class FbError extends Error {}
+  const GQL_URL = location.origin + '/api/graphql/';
+  const NET_MSG = 'Could not reach Facebook. Check your connection and try again.';
+
+  // Same-site request from here first (it carries your Facebook cookies like any request from the page);
+  // if that fails, ask page.js to send it from inside the page.
+  async function post(name, body) {
+    const headers = { 'Content-Type': 'application/x-www-form-urlencoded', 'X-FB-Friendly-Name': name };
+    try {
+      const f = (typeof content !== 'undefined' && content && typeof content.fetch === 'function') ? content.fetch.bind(content) // Firefox: request as the page
+        : fetch;
+      const r = await f(GQL_URL, { method: 'POST', credentials: 'include', headers, body });
+      return { status: r.status, text: await r.text() };
+    } catch (e) {
+      return postViaPage(name, body);
+    }
+  }
+  const waiting = new Map();
+  let reqSeq = 0;
+  document.addEventListener('mp-search:res', (ev) => {
+    try {
+      const m = JSON.parse(ev.detail), done = waiting.get(m.id);
+      if (done) { waiting.delete(m.id); done(m); }
+    } catch (e) { /* ignore */ }
+  });
+  function postViaPage(name, body) {
+    return new Promise((res, rej) => {
+      const id = 'r' + (++reqSeq) + '-' + Math.random().toString(36).slice(2);
+      const timer = setTimeout(() => { waiting.delete(id); rej(new FbError(NET_MSG)); }, 60000);
+      waiting.set(id, (m) => { clearTimeout(timer); if (m.error) rej(new FbError(NET_MSG)); else res({ status: m.status, text: m.text }); });
+      document.dispatchEvent(new CustomEvent('mp-search:req', { detail: JSON.stringify({ id, name, body }) }));
+    });
+  }
+
   async function gql(name, doc, variables) {
-    // Prefer a session template captured from Facebook's own requests; otherwise read the token from the page.
-    // Only wait for Facebook to send a request if neither is available.
-    let base = commonBody || fallbackBody();
-    if (!base) { await Promise.race([ready, new Promise((r) => setTimeout(r, 8000))]); base = commonBody || fallbackBody(); }
+    const base = commonBody || fallbackBody();
     if (!base) throw new FbError('Could not find your Facebook session on this page. Reload and try again.');
     const p = new URLSearchParams(base);
     p.set('fb_api_caller_class', 'RelayModern');
@@ -94,12 +124,8 @@
     p.set('server_timestamps', 'true');
     p.set('doc_id', doc);
     p.set('variables', JSON.stringify(variables));
-    const r = await fetch('/api/graphql/', {
-      method: 'POST', credentials: 'include',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-FB-Friendly-Name': name },
-      body: p.toString(),
-    });
-    const txt = (await r.text()).replace(/^for \(;;\);/, '');
+    const r = await post(name, p.toString());
+    const txt = r.text.replace(/^for \(;;\);/, '');
     let j; try { j = JSON.parse(txt.split('\n')[0]); } catch (e) { throw new FbError('Facebook sent an unreadable reply (HTTP ' + r.status + ').'); }
     if (j.error || (j.errors && !j.data)) {
       const msg = j.errorSummary || (j.errors && j.errors[0] && j.errors[0].message) || 'unknown error';
@@ -125,10 +151,10 @@
       scale: 1, __relay_internal__pv__GHLShouldChangeMarketplaceSponsoredDataFieldNamerelayprovider: true };
   }
   async function searchPage(query, cfg, cursor) {
-    const tpl = (await db.get('kv', 'searchTpl')) || { doc: FALLBACK.searchDoc, vars: defaultSearchVars() };
+    const tpl = (await store.get('searchTpl')) || { doc: FALLBACK.searchDoc, vars: defaultSearchVars() };
     const v = JSON.parse(JSON.stringify(tpl.vars));
     v.cursor = cursor; v.count = 24;
-    const bqfHolder = findParent(v, 'bqf'); bqfHolder.bqf.query = query;
+    findParent(v, 'bqf').bqf.query = query;
     const bp = findParent(v, 'filter_radius_km');
     delete bp.commerce_search_sort_by; delete bp.search_exact_match;
     bp.commerce_enable_shipping = false; bp.commerce_enable_local_pickup = true;
@@ -138,7 +164,7 @@
     bp.filter_price_upper_bound = cfg.maxPrice ? Math.round(cfg.maxPrice * 100) : 214748364700;
     let j;
     try { j = await gql(SEARCH_NAME, tpl.doc, v); }
-    catch (e) { if (tpl.at) await db.del('kv', 'searchTpl'); throw e; }
+    catch (e) { if (tpl.at) await store.del('searchTpl'); throw e; }
     const fu = j.data && j.data.marketplace_search && j.data.marketplace_search.feed_units;
     if (!fu) throw new FbError('Facebook changed its search reply. Scroll any Marketplace search once, then try again.');
     const items = [];
@@ -160,13 +186,13 @@
 
   // ---------- listing lookup ----------
   async function lookup(id) {
-    const cached = await db.get('listings', id);
+    const cached = await store.get('L:' + id);
     if (cached && Date.now() - cached.at < CACHE_MS) return cached;
-    const tpl = (await db.get('kv', 'pdpTpl')) || { doc: FALLBACK.pdpDoc, vars: FALLBACK.pdpVars };
+    const tpl = (await store.get('pdpTpl')) || { doc: FALLBACK.pdpDoc, vars: FALLBACK.pdpVars };
     const v = JSON.parse(JSON.stringify(tpl.vars)); v.targetId = id;
     let j;
     try { j = await gql(PDP_NAME, tpl.doc, v); }
-    catch (e) { if (tpl.at) await db.del('kv', 'pdpTpl'); throw e; }
+    catch (e) { if (tpl.at) await store.del('pdpTpl'); throw e; }
     const d = j.data && j.data.viewer && j.data.viewer.marketplace_product_details_page;
     if (!d) throw new FbError('Facebook changed its listing reply. Open any listing once, then try again.');
     const t = d.target || {}, r = d.marketplace_listing_renderable_target || {};
@@ -177,7 +203,7 @@
       desc: (t.redacted_description && t.redacted_description.text) || '', cond: cond ? cond.label : '',
       created: t.creation_time || null, sold: !!t.is_sold, pending: !!t.is_pending,
     };
-    await db.put('listings', id, rec);
+    await store.put('L:' + id, rec);
     return rec;
   }
 
@@ -214,6 +240,7 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   async function run(cfg, ui) {
     stopFlag = false;
+    pruneCache();
     const terms = cfg.terms.split('\n').map((s) => s.trim()).filter(Boolean);
     const req = splitList(cfg.required), exc = splitList(cfg.exclude);
     const found = new Map();
@@ -236,8 +263,8 @@
     const others = cfg.descMatch ? all.filter((l) => !hasAll(l.title, req)) : [];
     const queue = titleMatch.concat(others).slice(0, cfg.maxLookups);
     const skipped = titleMatch.length + others.length - queue.length;
-    let done = 0;
     const total = queue.length;
+    let done = 0;
     const worker = async () => {
       while (queue.length && !stopFlag) {
         const l = queue.shift();
@@ -247,11 +274,9 @@
         if (!(l.detail && Date.now() - l.detail.at > 2000)) await sleep(LOOKUP_DELAY_MS); // no wait for cache hits
       }
     };
-    const enriched = titleMatch.concat(others);
-    const lookups = Promise.all(Array.from({ length: LOOKUP_WORKERS }, worker));
-    await lookups;
+    await Promise.all(Array.from({ length: LOOKUP_WORKERS }, worker));
     const results = [];
-    for (const l of enriched) {
+    for (const l of titleMatch.concat(others)) {
       if (l.detail === undefined) continue; // not looked up (stopped or over the limit)
       const d = l.detail || {};
       const full = l.title + '\n' + (d.desc || '');
@@ -265,10 +290,10 @@
     }
     // mark what's new since the last run of this search
     const key = 'seen:' + norm(terms.join('|') + '#' + req.join(','));
-    const seen = new Set((await db.get('kv', key)) || []);
+    const seen = new Set((await store.get(key)) || []);
     const firstRun = seen.size === 0;
     results.forEach((r) => { r.isNew = !firstRun && !seen.has(r.id); seen.add(r.id); });
-    await db.put('kv', key, [...seen].slice(-5000));
+    await store.put(key, [...seen].slice(-5000));
     return { results, stats: { found: found.size, titleMatch: titleMatch.length, looked: done, skipped, stopped: stopFlag } };
   }
 
@@ -329,12 +354,13 @@
   `;
   const FORM_DEFAULTS = { terms: '', required: '', exclude: '', descMatch: false, loc: '', maxKm: 20, minPrice: '', maxPrice: '', pages: 3, maxLookups: 150 };
 
+  let openPanel = () => {};
   function buildUi() {
     const host = document.createElement('div');
     host.id = 'mp-search-host';
     const root = host.attachShadow({ mode: 'open' });
     root.innerHTML = `<style>${CSS}</style>
-      <button class="fab" part="fab">Marketplace Search</button>
+      <button class="fab">Marketplace Search</button>
       <div class="panel" hidden>
         <header><b>Marketplace Search</b><button class="x" title="Close">×</button></header>
         <div class="body">
@@ -369,12 +395,14 @@
     let results = [];
 
     const show = (on) => { panel.hidden = !on; fab.hidden = on; };
-    fab.onclick = async () => {
-      const saved = Object.assign({}, FORM_DEFAULTS, (await db.get('kv', 'form')) || {});
+    openPanel = async () => {
+      let saved = Object.assign({}, FORM_DEFAULTS);
+      try { Object.assign(saved, (await store.get('form')) || {}); } catch (e) { status(e.message, null, true); }
       if (!saved.loc) { const pl = pageLocation(); if (pl) saved.loc = pl.lat.toFixed(4) + ', ' + pl.lng.toFixed(4); }
       for (const [k, v] of Object.entries(saved)) { const el = form.elements[k]; if (!el) continue; if (el.type === 'checkbox') el.checked = !!v; else el.value = v; }
       show(true);
     };
+    fab.onclick = openPanel;
     $('.x').onclick = () => show(false);
     $('.useloc').onclick = () => {
       const pl = pageLocation();
@@ -425,7 +453,7 @@
       };
       if (!cfg.terms.trim()) return status('Enter at least one search.', null, true);
       if (ll.length !== 2 || !isFinite(cfg.lat) || !isFinite(cfg.lng)) return status('Enter your location as lat, lng (e.g. 40.71, -74.01).', null, true);
-      const { lat, lng, ...toSave } = cfg; await db.put('kv', 'form', toSave);
+      const { lat, lng, ...toSave } = cfg; store.put('form', toSave).catch(() => {}); // a failure here shows up in the search itself
       $('.go').disabled = true; $('.stop').disabled = false; $('.tools').hidden = true; $('.list').innerHTML = '';
       const t0 = Date.now();
       try {
@@ -444,5 +472,13 @@
     const sync = () => { mount(); host.style.display = location.pathname.startsWith('/marketplace') ? '' : 'none'; };
     setInterval(sync, 1000); sync();
   }
+
+  // Toolbar button (see background.js): open the panel here, or go to Marketplace first.
+  try {
+    chrome.runtime.onMessage.addListener((m) => {
+      if (!m || m.type !== 'mp-search:open') return;
+      if (location.pathname.startsWith('/marketplace')) openPanel(); else location.href = '/marketplace/';
+    });
+  } catch (e) { /* not important */ }
   if (document.body) buildUi(); else document.addEventListener('DOMContentLoaded', buildUi);
 })();

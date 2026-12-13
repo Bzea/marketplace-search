@@ -1,48 +1,31 @@
-# Marketplace tools: Requestly setup
+# Marketplace Search
 
-Two separate scripts. Use either or both.
+A Chrome/Edge extension that makes Facebook Marketplace search usable:
 
-- **Marketplace Search** (`fb-marketplace-search.js`): a search panel that finds listings, checks each one's map location and description, and sorts by real distance. This is the accurate one.
-- **Marketplace fixer** (`fb-marketplace-fix.js`): cleans up Facebook's normal search page (ads, quoted required words). Lighter, but limited to what the search results show.
+- **Several searches at once.** Each line is its own Facebook search, so other names for the same thing (mitre saw / drop saw / model number) are all covered.
+- **Strict title rules.** Comma = and, `|` = or. Fuzzy matches and other brands are dropped.
+- **Real distance.** Each listing's map location is looked up, so results sort by actual distance from you, and the max distance is a hard limit.
+- **No ads.** Sponsored results are skipped.
+- **Flags** for knockoffs ("compatible", "for Makita battery"), refurbished, skin-only and faulty listings, plus **New** for listings that weren't there the last time you ran the same search.
 
-# Part A: Marketplace Search
+## Install
 
-## Install with Violentmonkey (recommended)
+1. Download this repo (green **Code** button → **Download ZIP**, then unzip), or `git clone` it.
+2. Open `chrome://extensions` (Edge: `edge://extensions`).
+3. Turn on **Developer mode** (top right).
+4. Click **Load unpacked** and pick the folder that contains `manifest.json`.
+5. Optional: pin it with the puzzle-piece icon in the toolbar.
 
-Use `marketplace-search.user.js`. It's the same search panel, adapted for Violentmonkey:
-- **Storage:** uses Violentmonkey's storage, so Facebook can't wipe the cache.
-- **Runs where it's allowed:** inside the page if Facebook's security policy permits, otherwise in Violentmonkey's sandbox.
-- **Menu entry:** **Open Marketplace Search**.
+To update after pulling new code, click the reload arrow on the extension's card, then reload any open Facebook tabs.
 
-1. Install Violentmonkey. On **Firefox**, use the regular release. On **Chrome**, only the beta works; the regular release no longer runs there.
-2. Violentmonkey dashboard → **+** → **New**. Replace everything with the contents of `marketplace-search.user.js` and save. Or drag the file onto the dashboard.
-3. Open facebook.com/marketplace. The blue **Marketplace Search** button appears bottom-right, or use Violentmonkey's toolbar menu → **Open Marketplace Search**.
+Chrome may show a banner about developer-mode extensions when it starts; that's expected for an extension that isn't from the Web Store.
 
-Also works in Tampermonkey; that's untested. On Chrome, turn on **Allow User Scripts** in Tampermonkey's extension details.
+## Open it
 
-Tested in a Facebook page with stand-ins for Violentmonkey's functions, in its stricter sandbox mode: menu entry, location fill-in, storage and a full search all worked. Not tested inside Violentmonkey itself.
+- On any facebook.com/marketplace page, click the blue **Marketplace Search** button (bottom right), or
+- click the extension's toolbar icon. It opens the panel, or takes you to Marketplace first.
 
-## Install with Requestly
-
-Requestly → **New Rule** → **Insert Scripts**
-
-- **If request URL** → **Contains** → `facebook.com`
-- Language **JavaScript**, source **Custom code**
-- Paste all of `fb-marketplace-search.js`
-
-Open any Marketplace page. A blue **Marketplace Search** button should appear bottom-right.
-
-**If the button doesn't appear,** Facebook's security policy probably blocked the injection. Tested on facebook.com: a plain inline `<script>` is blocked; a `blob:` script or one carrying the page's nonce runs. Whether Requestly's Insert Script works depends on which way it injects, which I couldn't test. Fallbacks, in order:
-1. Tampermonkey on Chrome (turn on "Allow User Scripts" for it), or Violentmonkey on Firefox. Header:
-   ```
-   // ==UserScript==
-   // @name         Marketplace Search
-   // @match        https://www.facebook.com/*
-   // @run-at       document-start
-   // @grant        none
-   // ==/UserScript==
-   ```
-2. A Requestly **Modify Headers** rule that removes the `content-security-policy` response header on `facebook.com`. This switches off one of Facebook's protections against malicious scripts in your browser, so I'd use option 1 first.
+You need to be logged in to Facebook in that browser.
 
 ## Use
 
@@ -86,73 +69,30 @@ Not measured: listings Facebook never returned for any of the four searches. Rep
 
 It uses your logged-in session and sends requests at a measured pace (0.7 s between search pages, 2 lookups at a time). That's automated access, which is against Facebook's terms. Heavy use could get the account rate-limited or asked to verify. It only runs when you press Search.
 
-# Part B: Marketplace fixer
+## How it works
 
-## How to search with it
-
-Put the word that must be in the title in quotes:
-
-```
-"makita" 18v battery
-"makita" mitre saw
-```
-
-Only listings with "makita" in the title are kept. The rest of the search is passed to Facebook as normal, with the quotes removed (Facebook treats quoted searches differently and returns fewer results). Searches without quotes are filtered only for ads and the other settings.
-
-Leave the sort on Facebook's default, **Suggested**. See "What the testing showed" for why.
-
-## Rule 1: Query Param (optional, saves a reload)
-
-Requestly → **New Rule** → **Query Param**
-
-- **If request URL** → **Matches (Regex)**:
-  `/facebook\.com\/marketplace\/([^\/]+\/)?search/`
-- Actions (**Add / Replace**):
-  | Param | Value |
-  |---|---|
-  | `deliveryMethod` | `local_pick_up` |
-  | `exact` | `true` |
-
-Without this rule the script adds these itself, at the cost of one extra reload per search.
-
-## Rule 2: Insert Script (does the actual filtering)
-
-Requestly → **New Rule** → **Insert Scripts**
-
-- **If request URL** → **Contains** → `facebook.com`
-- Language **JavaScript**, source **Custom code**
-- Inject **before page load**
-- Paste all of `fb-marketplace-fix.js`
-
-Settings are in the `CFG` block at the top of the script:
-
-| Setting | Default | What it does |
+| File | Runs | Does |
 |---|---|---|
-| `titleMatch` | `'quoted'` | `'quoted'`: quoted words required. `'all'`: every search word required (strict; drops "Makita Battery 6a" for "makita 18v battery"). `'off'` |
-| `hideAds` | `true` | Removes sponsored results |
-| `excludeWords` | `[]` | e.g. `['skin only', 'parts only']` |
-| `allowCities` | `[]` | e.g. `['Springfield']`. Drops far-off outliers from other towns. Facebook labels a whole metro area with the main city's name, so this can't narrow it to nearby suburbs |
-| `localPickupOnly` | `true` | Removes shipped-only listings |
-| `sort` | `null` | `null` = Suggested (recommended). `'DISTANCE_ASCEND'` = nearest first, which makes results much looser (see below) |
-| `radiusKm` | `null` | Facebook treats this loosely (see below) |
-| `exactMatch` | `true` | Facebook's exact-match setting. Changed results in 1 of 13 test searches; harmless |
-| `debug` | `false` | Logs what was removed to the console |
+| `manifest.json` | | Extension settings. Only asks for access to `www.facebook.com` and its own storage. |
+| `src/content.js` | on facebook.com, in the extension's sandbox | The panel, the searches, matching, distance and flags. Saves the form and a 24-hour cache of listing details in the extension's storage (Facebook can't clear it; entries older than a week are deleted). |
+| `src/page.js` | inside Facebook's page | Watches Facebook's own requests for the current request format, so the panel keeps working when Facebook changes it. Also sends requests from the page if the panel can't send them itself. |
+| `src/background.js` | in the background | The toolbar button. |
 
-## Without Requestly
+Requests go only to `www.facebook.com`, using your logged-in session, and only when you press **Search**. Nothing is sent anywhere else.
 
-The same file works in Violentmonkey or Tampermonkey. Add this header:
+**Tested 2026-12-13** in a logged-in Marketplace page, with `page.js` and `content.js` loaded into it and a stand-in for the extension's storage. Everything below worked:
+- The panel button appeared and the toolbar message opened the panel.
+- The location was filled in from the page.
+- `page.js` picked up Facebook's current search request, which had changed since November.
+- A 2-search run found 34 listings; 13 matched, all of them Makita drills, sorted by distance, in 14 s.
+- The same run with every request sent through `page.js` gave the same 13 results.
+- The "reload this page" message showed when the extension's storage was cut off.
 
-```
-// ==UserScript==
-// @name         Marketplace fixer
-// @match        https://www.facebook.com/*
-// @run-at       document-start
-// @inject-into  page
-// @grant        none
-// ==/UserScript==
-```
+Not yet tested as an installed extension: that needs Chrome's Load unpacked, which the test browser can't do.
 
-## What the testing showed (2026-11-16)
+Built against Facebook's web app as of 2026-11-16. Facebook changes these internals without notice; if searches start failing, open any Marketplace search and any listing once (the extension picks up the new format), then try again.
+
+## Why it searches this way (tests from 2026-11-16)
 
 Searches replayed through Facebook's own search request, from a logged-in page, with local pickup only. Repeat runs returned identical results, so the differences below come from the setting being tested, not chance.
 
@@ -167,12 +107,9 @@ Searches replayed through Facebook's own search request, from a logged-in page, 
 
 With nearest first, Facebook seems to ignore most of the search and returns nearby power tools of any brand in distance order. "makita mitre saw" and "makita 18v battery" got mostly the same listings.
 
-**Real distance sorting isn't possible from search results alone.** Listings carry only a city name, with no coordinates, and a whole metro area shows as one city. (The search panel in Part A gets coordinates by looking up each listing.)
+**Real distance sorting isn't possible from search results alone.** Listings carry only a city name, with no coordinates, and a whole metro area shows as one city. That's why the extension looks up each listing for its map location.
 
 **Radius isn't a hard limit.** A 2 km search still returned listings from towns 40 to 70 km away, and the 2 km and 5 km results barely overlapped (9 of 72).
 
-**Exact match barely matters.** It changed results in only 1 of 13 test searches ("road bike"), and in none of 8 Makita searches.
 
 **Sponsored results:** 0 to 4 per 72 to 120 results.
-
-Facebook changes these internals without notice. If results look unfiltered, set `debug: true` and check the console for `[mp-fix]` lines.
