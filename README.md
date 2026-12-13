@@ -80,6 +80,8 @@ In a logged-in Marketplace search page, with the extension's three page scripts 
 
 Not tested as an installed extension; that needs Chrome's Load unpacked, which the test browser can't do. An earlier version, with the same request code, ran fine when installed.
 
+**The options page (2.1.0)** was tested on a stub search page served locally, not yet on Facebook. With the defaults, a quoted search was reloaded once with the usual changes, and the non-matching cards and the ad were hidden. With the cleanup switched off, nothing was reloaded or hidden. Other settings (an excluded phrase, a sort, pickup off) reached the page address and the cards. The **More settings** link sent its request to open the options page (the background script that opens it wasn't part of the test).
+
 ## Risks
 
 It uses your logged-in session to look up each listing you're shown, 2 at a time, on Marketplace search pages only. That's automated access, which is against Facebook's terms. Heavy use could get the account rate-limited or asked to verify.

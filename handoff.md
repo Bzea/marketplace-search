@@ -30,6 +30,12 @@ Updated 2026-12-13 (2.0.0; 2.1.0 settings page on branch `claude/silly-hawking-2
 - Another session may already run a test server on port 8765; use another port.
 - 2.1.0 settings handoff: checked in Node with stubbed DOM/XHR (`vm` contexts for the two worlds, running the real `fixer-settings.js`, `content.js` and `fixer.js`). 14 checks passed: both load orders, a search request held until settings arrive and then rewritten, response filtering, the loop guard, switched off (hooks removed, request untouched), and the 5 s give-up.
 - 2.1.0 options page: tested in the pane from `127.0.0.1`. A wrapper page defined a localStorage-backed `chrome.storage` and then loaded `options.html`'s body and scripts. Saving, list clean-up, the on/off switch greying the fields, reload, and Restore defaults all worked.
+- 2.1.0 stub search page: a page served from `127.0.0.1:8765/marketplace/search/`. It had 9 listing cards in a flex grid, an ad cell, and Facebook-style embedded JSON. It loaded the real `page.js`, `fixer.js`, `fixer-settings.js` and `content.js` in manifest order, with a localStorage-backed `chrome` stand-in (5 ms async get), all in one world. Results:
+  - Defaults, opened with `query="vw polo gti"`: one redirect to `?query=vw+polo+gti&mpreq=vw+polo+gti&exact=true&deliveryMethod=local_pick_up` (2 page loads, no loop). Settings reached the fixer 6 ms after `mp-fix:ask`. The 5 non-Polo cards and the ad were hidden.
+  - The bar's **More settings** link sent `mp-search:options`.
+  - Fixer off: no redirect, all 10 cells shown, nothing marked `data-mp-fix`, XHR `open`/`send` back to `page.js`'s, and the bar still drawn.
+  - `excludeWords: ['parts only']`, sort price, pickup off: `sortBy=price_ascend` added, `deliveryMethod` not, and the "parts only" card hidden.
+- The live test on Facebook was skipped at the user's choice (2026-12-13); the pane's Facebook tab was logged out. The user will test the installed extension after the merge.
 
 ## Decisions
 
@@ -74,7 +80,8 @@ Updated 2026-12-13 (2.0.0; 2.1.0 settings page on branch `claude/silly-hawking-2
 - **O-005** Closed 2026-12-13 by D-010 (options page, 2.1.0).
 - **O-006** A search typed while already on Marketplace sends the quotes to Facebook as typed (no reload to strip them), so Facebook may return a few fewer results. The cards are still filtered correctly.
 
-- **O-007** 2.1.0 is untested as an installed extension, and was not yet tested live on a logged-in Facebook page: on 2026-12-13 the pane's Facebook tab was logged out, so that test waits for the user to sign in.
+- **O-007** 2.1.0 is untested as an installed extension and on real Facebook (the live test was skipped; see "How things were tested"). Also unmeasured: how long `chrome.storage.local.get` takes at `document_start`, which sets how far into the page load the fixer's one redirect happens.
+- **O-008** (seen on 2.0.0 code, not caused by 2.1.0) `fixer.js` never clears `rejectIds`, the listing IDs it rejected from the first page's embedded results. After a search typed in-page, a listing rejected for the first search stays hidden even when it matches the new one. Seen on the stub page: after `"vw polo gti"`, a pushState to `"vw golf"` left "VW Golf R" hidden. Possible fix: reset `rejectIds` (and `s.__mpSeen`) when `location.search` changes.
 
 ## Ideas not started
 
