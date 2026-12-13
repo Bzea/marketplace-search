@@ -1,8 +1,14 @@
 // Marketplace fixer: cleans up Facebook's own Marketplace search page, in place.
 // Runs inside Facebook's page (main world) from the very start of page load, so it can
 // adjust Facebook's search requests and filter the results before they're shown.
-// Settings are in CFG below: edit, then click the reload arrow on the extension's card
-// in chrome://extensions and reload Facebook.
+//
+// Settings are on the extension's options page (defaults in fixer-settings.js). This script runs as
+// part of Facebook's page and can't read the extension's storage, so content.js reads them and
+// passes them over in a DOM event ("mp-fix:cfg"), a few milliseconds into the page load. If
+// content.js was first, the "mp-fix:ask" event below gets them sent again. Until they arrive
+// the fixer only waits: any search request Facebook sends in that time is held back until then.
+// If the fixer is switched off, or no settings arrive within 5 seconds, it takes its hooks out
+// and leaves Facebook's page alone.
 //
 // What it does on Marketplace search:
 //   1. Required words: put a word in quotes, e.g.  "makita" 18v battery , and only listings with
@@ -25,30 +31,18 @@
   if (window.__mpFixLoaded) return;
   window.__mpFixLoaded = true;
 
-  // ---------------- Settings ----------------
-  const CFG = {
-    titleMatch: 'quoted',        // 'quoted' = only "quoted" words are required in the title
-                                 // 'all'    = every search word is required (strict; drops e.g. "Makita Battery 6a" for "makita 18v battery")
-                                 // 'off'    = no title filtering
-    hideAds: true,               // remove sponsored listings
-    excludeWords: [],            // drop titles containing any of these, e.g. ['ryobi', 'skin only']
-    allowCities: [],             // e.g. ['Springfield']; empty = keep all. Listings show a city, not a suburb.
-    localPickupOnly: true,       // drop shipped-only listings
-    sort: null,                  // null = Facebook's "Suggested" (recommended). Or 'DISTANCE_ASCEND', 'CREATION_TIME_DESCEND', 'PRICE_ASCEND'
-    radiusKm: null,              // e.g. 20. Facebook treats this loosely: a 2 km search still returned listings 40+ km away
-    exactMatch: true,            // Facebook's own exact-match setting. Tested: changed results in 1 of 13 searches; harmless
-    debug: false,                // log what was removed to the console
-  };
-  // -------------------------------------------
-
   const URL_SORT = {
     DISTANCE_ASCEND: 'distance_ascend',
     CREATION_TIME_DESCEND: 'creation_time_descend',
     PRICE_ASCEND: 'price_ascend',
   };
-  const REQ_PARAM = 'mpreq'; // our own URL param holding the required (quoted) words
+  const REQ_PARAM = 'mpreq';          // our own URL param holding the required (quoted) words
+  const SETTINGS_TIMEOUT_MS = 5000;   // no settings by then: something is wrong; leave the page alone
 
-  const log = (...a) => { if (CFG.debug) console.log('[mp-fix]', ...a); };
+  let CFG = null;     // the settings, once content.js has sent them
+  let state = 'wait'; // 'wait' for the settings, then 'on' or 'off'
+
+  const log = (...a) => { if (CFG && CFG.debug) console.log('[mp-fix]', ...a); };
   const SEARCH_RE = /\/marketplace\/(?:[^/]+\/)?search/;
   const isSearchPath = () => SEARCH_RE.test(location.pathname);
 
@@ -71,12 +65,17 @@
     if (CFG.localPickupOnly) set('deliveryMethod', 'local_pick_up');
     return changed ? u.toString() : null;
   }
-  const first = wantedUrl(location.href);
-  if (first) {
+  // Returns true if the page is being reloaded with the wanted URL.
+  function redirectIfNeeded() {
+    const first = wantedUrl(location.href);
+    if (!first) return false;
     // Guard against a redirect loop if Facebook ever strips one of these params server-side.
     let tried = null;
     try { tried = sessionStorage.getItem('mpFixRedirect'); sessionStorage.setItem('mpFixRedirect', first); } catch (e) {}
-    if (tried !== first) { location.replace(first); return; }
+    if (tried === first) return false;
+    log('reloading with', first);
+    location.replace(first);
+    return true;
   }
 
   // ---------- matching ----------
@@ -178,35 +177,63 @@
   const origOpen = P.open, origSend = P.send;
   const rtDesc = Object.getOwnPropertyDescriptor(P, 'responseText');
   const rDesc = Object.getOwnPropertyDescriptor(P, 'response');
+  const held = new Map(); // search requests sent before the settings arrived: xhr -> body
 
-  P.open = function (method, url) { this.__mpUrl = String(url); return origOpen.apply(this, arguments); };
-  P.send = function (body) {
-    if (this.__mpUrl && this.__mpUrl.indexOf('/api/graphql') !== -1) {
-      const r = rewriteBody(body);
-      if (r) {
-        body = r.body;
-        currentQuery = r.query || currentQuery;
-        const xhr = this, query = r.query;
-        let cache = null;
-        // Hold back partial reads; hand over the filtered result once the response is complete.
-        const get = () => {
-          if (xhr.readyState !== 4) return '';
-          if (cache === null) {
-            const raw = rtDesc.get.call(xhr);
-            try { cache = filterText(raw, query); } catch (e) { cache = raw; }
-          }
-          return cache;
-        };
-        Object.defineProperty(xhr, 'responseText', { configurable: true, get });
-        Object.defineProperty(xhr, 'response', {
-          configurable: true,
-          get() { return (xhr.responseType === '' || xhr.responseType === 'text') ? get() : rDesc.get.call(xhr); },
-        });
-        return origSend.call(this, body);
+  function sendSearch(xhr, body) {
+    const r = rewriteBody(body);
+    if (!r) return origSend.call(xhr, body);
+    currentQuery = r.query || currentQuery;
+    const query = r.query;
+    let cache = null;
+    // Hold back partial reads; hand over the filtered result once the response is complete.
+    const get = () => {
+      if (xhr.readyState !== 4) return '';
+      if (cache === null) {
+        const raw = rtDesc.get.call(xhr);
+        try { cache = filterText(raw, query); } catch (e) { cache = raw; }
       }
+      return cache;
+    };
+    Object.defineProperty(xhr, 'responseText', { configurable: true, get });
+    Object.defineProperty(xhr, 'response', {
+      configurable: true,
+      get() { return (xhr.responseType === '' || xhr.responseType === 'text') ? get() : rDesc.get.call(xhr); },
+    });
+    return origSend.call(xhr, r.body);
+  }
+  function ourOpen(method, url, async) {
+    this.__mpUrl = String(url);
+    this.__mpSync = async === false;
+    return origOpen.apply(this, arguments);
+  }
+  function ourSend(body) {
+    if (state !== 'off' && this.__mpUrl && this.__mpUrl.indexOf('/api/graphql') !== -1
+        && typeof body === 'string' && body.indexOf('bqf') !== -1) {
+      if (state === 'on') return sendSearch(this, body);
+      if (!this.__mpSync) { held.set(this, body); return; } // sent once the settings are here
     }
     return origSend.apply(this, arguments);
-  };
+  }
+  P.open = ourOpen;
+  P.send = ourSend;
+
+  function releaseHeld() {
+    const queued = [...held]; held.clear();
+    for (const [xhr, body] of queued) {
+      try {
+        if (xhr.readyState !== 1) continue; // the page gave up on it
+        if (state === 'on') sendSearch(xhr, body); else origSend.call(xhr, body);
+      } catch (e) { /* never break Facebook */ }
+    }
+  }
+
+  // Switched off (or no settings): take the hooks out, so Facebook's page runs as if this weren't here.
+  function turnOff() {
+    state = 'off';
+    if (P.open === ourOpen) P.open = origOpen;
+    if (P.send === ourSend) P.send = origSend;
+    releaseHeld();
+  }
 
   // ---------- First screen of results (embedded in the page HTML) ----------
   const rejectIds = new Set();
@@ -237,7 +264,7 @@
   // Card text as shown (price, title, place), without the line content.js adds.
   const cardText = (a) => [...a.querySelectorAll('span')].filter((s) => s.childElementCount === 0 && !s.closest('[data-mp-badge]')).map((s) => s.textContent).join(' ');
   function cleanDom() {
-    if (!isSearchPath()) return;
+    if (state !== 'on' || !isSearchPath()) return;
     scanEmbedded();
     // Also check each card on screen: when Facebook switches to a new search without reloading,
     // the first results arrive in its page-navigation data, which the request filter above never sees.
@@ -268,7 +295,39 @@
   let pending = false;
   const schedule = () => { if (!pending) { pending = true; setTimeout(() => { pending = false; cleanDom(); }, 300); } };
   const startObserver = () => new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
-  if (document.documentElement) startObserver(); else document.addEventListener('DOMContentLoaded', startObserver);
 
-  log('loaded', CFG);
+  // ---------- Settings from content.js ----------
+  const list = (x) => (Array.isArray(x) ? x.filter((s) => typeof s === 'string' && s) : []);
+  function start(c) {
+    if (state !== 'wait') return; // only the first settings count; changes apply on the next page load
+    clearTimeout(giveUp);
+    if (!c.enabled) { turnOff(); return; }
+    CFG = {
+      titleMatch: String(c.titleMatch),
+      hideAds: !!c.hideAds,
+      excludeWords: list(c.excludeWords),
+      allowCities: list(c.allowCities),
+      localPickupOnly: !!c.localPickupOnly,
+      sort: Object.prototype.hasOwnProperty.call(URL_SORT, c.sort) ? c.sort : null,
+      radiusKm: c.radiusKm >= 1 ? Math.round(c.radiusKm) : null,
+      exactMatch: !!c.exactMatch,
+      debug: !!c.debug,
+    };
+    state = 'on';
+    log('settings', CFG);
+    if (redirectIfNeeded()) return;
+    releaseHeld();
+    if (document.documentElement) startObserver(); else document.addEventListener('DOMContentLoaded', startObserver);
+    schedule();
+  }
+  document.addEventListener('mp-fix:cfg', (ev) => {
+    let c; try { c = JSON.parse(ev.detail); } catch (e) { return; }
+    if (c && typeof c === 'object') start(c);
+  });
+  const giveUp = setTimeout(() => {
+    if (state !== 'wait') return;
+    console.warn('[mp-fix] Got no settings from the extension, so this page is left as Facebook made it.');
+    turnOff();
+  }, SETTINGS_TIMEOUT_MS);
+  document.dispatchEvent(new CustomEvent('mp-fix:ask'));
 })();

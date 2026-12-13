@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marketplace Search settings</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f0f2f5; color: #1c1e21; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 32px 20px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .lead { margin: 0 0 20px; color: #65676b; }
+  section { background: #fff; border-radius: 10px; box-shadow: 0 1px 2px rgba(0,0,0,.12); padding: 18px 20px; margin-bottom: 16px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  .hint { margin: 4px 0 0; color: #65676b; font-size: 12.5px; }
+  fieldset { border: 0; margin: 14px 0 0; padding: 14px 0 0; border-top: 1px solid #e4e6eb; display: grid; gap: 16px; }
+  fieldset:disabled { opacity: .45; }
+  .field > label { display: block; font-weight: 600; margin-bottom: 5px; }
+  input[type=text], input[type=number], select { width: 100%; font: inherit; padding: 7px 9px; border: 1px solid #ccd0d5; border-radius: 6px; background: #fff; color: #1c1e21; }
+  input[type=number] { width: 120px; }
+  input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid #1b74e4; outline-offset: 1px; }
+  .check { display: flex; gap: 8px; align-items: flex-start; }
+  .check input { margin: 3px 0 0; flex: none; }
+  .check b { font-weight: 600; }
+
+  /* the two main on/off switches */
+  .switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; cursor: pointer; }
+  .switch b { font-weight: 600; }
+  .switch input { appearance: none; -webkit-appearance: none; flex: none; width: 40px; height: 22px; margin: 0; border-radius: 11px;
+    background: #bcc0c4; position: relative; cursor: pointer; transition: background .15s; }
+  .switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%;
+    background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: left .15s; }
+  .switch input:checked { background: #1b74e4; }
+  .switch input:checked::after { left: 20px; }
+
+  .actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  button { font: inherit; background: #e4e6eb; color: #1c1e21; border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; }
+  button:hover { background: #d8dadf; }
+  #status { color: #65676b; }
+  #status.ok { color: #1e7e34; }
+  #status.err { color: #c0392b; }
+  footer { margin-top: 18px; color: #8a8d91; font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Marketplace Search settings</h1>
+  <p class="lead">Changes are saved as you make them. Reload your Facebook tabs to apply them.
+    Distance, order and the "Hide" options are in the Marketplace Search bar above the search results.</p>
+
+  <form autocomplete="off">
+    <section>
+      <h2>Search-page cleanup</h2>
+      <label class="switch"><span><b>Clean up Facebook's search results</b><br><span class="hint">Hides ads and listings that don't have your quoted words, and adjusts Facebook's search as set below. When it's off, Facebook's searches and results are left alone and the settings below do nothing; the distance line on each card and the bar above the results stay.</span></span>
+        <input type="checkbox" name="enabled"></label>
+
+      <fieldset id="fixer-fields">
+        <div class="field">
+          <label for="titleMatch">Words that must be in the title</label>
+          <select id="titleMatch" name="titleMatch">
+            <option value="quoted">Only words in quotes, e.g. "vw polo gti" (recommended)</option>
+            <option value="all">Every word of the search (strict)</option>
+            <option value="off">None: don't filter by title</option>
+          </select>
+          <p class="hint">"Every word" is strict: for <i>makita 18v battery</i> it drops "Makita Battery 6a". Quoted words are taken out of the search before Facebook sees it.</p>
+        </div>
+
+        <label class="check"><input type="checkbox" name="hideAds"><span><b>Hide sponsored results</b></span></label>
+
+        <label class="check"><input type="checkbox" name="localPickupOnly"><span><b>Local pickup only</b><br><span class="hint">Hides listings that are shipped only.</span></span></label>
+
+        <div class="field">
+          <label for="excludeWords">Hide titles containing</label>
+          <input type="text" id="excludeWords" name="excludeWords" placeholder="e.g. skin only, parts only">
+          <p class="hint">Separate words or phrases with commas. Leave blank to hide nothing.</p>
+        </div>
+
+        <div class="field">
+          <label for="allowCities">Only these towns</label>
+          <input type="text" id="allowCities" name="allowCities" placeholder="e.g. Springfield">
+          <p class="hint">Separate with commas. Leave blank to keep all towns. Facebook labels a whole metro area with the main city's name, so this drops far-off outliers but can't narrow results to nearby suburbs.</p>
+        </div>
+
+        <div class="field">
+          <label for="sort">Sort</label>
+          <select id="sort" name="sort">
+            <option value="">Suggested, Facebook's default (recommended)</option>
+            <option value="DISTANCE_ASCEND">Distance: nearest first</option>
+            <option value="CREATION_TIME_DESCEND">Date listed: newest first</option>
+            <option value="PRICE_ASCEND">Price: lowest first</option>
+          </select>
+          <p class="hint">In tests, "nearest first" made results much looser: Facebook ignored most of the search and returned nearby items of any brand. A sort you pick in Facebook's own menu still wins.</p>
+        </div>
+
+        <div class="field">
+          <label for="radiusKm">Search radius (km)</label>
+          <input type="number" id="radiusKm" name="radiusKm" min="1" step="1" placeholder="Facebook's">
+          <p class="hint">Leave blank to keep Facebook's. Facebook treats it loosely: a 2 km search still returned listings 40 km and more away.</p>
+        </div>
+
+        <label class="check"><input type="checkbox" name="exactMatch"><span><b>Ask Facebook for exact matches</b><br><span class="hint">Facebook's own exact-match setting. It changed the results in 1 of 13 test searches.</span></span></label>
+
+        <label class="check"><input type="checkbox" name="debug"><span><b>Log what was removed</b><br><span class="hint">Writes to the browser console (F12) on Facebook's page.</span></span></label>
+      </fieldset>
+    </section>
+
+    <div class="actions">
+      <button type="button" id="reset">Restore defaults</button>
+      <span id="status" role="status" aria-live="polite"></span>
+    </div>
+  </form>
+
+  <footer id="version"></footer>
+</main>
+<script src="fixer-settings.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

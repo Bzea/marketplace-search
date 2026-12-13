@@ -47,21 +47,22 @@ Leave Facebook's **Sort by** on its default, **Suggested**: "nearest first" make
 
 The toolbar icon takes you to Marketplace, or on a search page, to the settings bar.
 
-### More settings (in code)
+### More settings
 
-`src/fixer.js` has a `CFG` block for how Facebook's search itself is cleaned up. After changing one, click the reload arrow on the extension's card in `chrome://extensions`, then reload Facebook.
+How Facebook's search itself is cleaned up is set on the extension's options page. To open it, click **More settings** at the right end of the bar, or right-click the toolbar icon and choose **Options**. Changes are saved as you make them; reload your Facebook tabs to apply them. There's no need to reload the extension. **Restore defaults** puts back the values below.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `titleMatch` | `'quoted'` | `'quoted'`: quoted words required. `'all'`: every search word required (strict; drops "Makita Battery 6a" for "makita 18v battery"). `'off'` |
-| `hideAds` | `true` | Removes sponsored results |
-| `excludeWords` | `[]` | e.g. `['skin only', 'parts only']` |
-| `allowCities` | `[]` | e.g. `['Springfield']`. Drops far-off outliers from other towns. Facebook labels a whole metro area with the main city's name |
-| `localPickupOnly` | `true` | Removes shipped-only listings |
-| `sort` | `null` | `null` = Suggested (recommended). `'DISTANCE_ASCEND'` = Facebook's nearest first, which makes results much looser |
-| `radiusKm` | `null` | Facebook treats this loosely; use the bar's Max km instead |
-| `exactMatch` | `true` | Facebook's exact-match setting. Changed results in 1 of 13 test searches; harmless |
-| `debug` | `false` | Logs what was removed to the console |
+| Clean up Facebook's search results | on | Off: Facebook's searches and results are left alone (no reload, nothing hidden by these settings) and the rest of this table does nothing. The bar and the distance line on each card stay. |
+| Words that must be in the title | Only words in quotes | **Every word of the search** is strict: it drops "Makita Battery 6a" for "makita 18v battery". **None** turns title filtering off. |
+| Hide sponsored results | on | Removes sponsored results. |
+| Local pickup only | on | Removes shipped-only listings. |
+| Hide titles containing | blank | Comma-separated, e.g. `skin only, parts only`. |
+| Only these towns | blank | Comma-separated, e.g. `Springfield`. Drops far-off outliers from other towns. Facebook labels a whole metro area with the main city's name. |
+| Sort | Suggested | Recommended. **Distance: nearest first** is Facebook's own, which makes results much looser. A sort picked in Facebook's menu still wins. |
+| Search radius (km) | blank (Facebook's) | Facebook treats this loosely; use the bar's Max km instead. |
+| Ask Facebook for exact matches | on | Facebook's exact-match setting. Changed results in 1 of 13 test searches; harmless. |
+| Log what was removed | off | Logs what was removed to the console. |
 
 When you open a search page directly (a link, or a reload), the fixer reloads it once to move the quoted words out of the search Facebook sees (`mpreq=`) and to add `exact=true&deliveryMethod=local_pick_up`. A search typed into the box while you're already on Marketplace doesn't reload, and Facebook gets the quotes as typed, which can return a few fewer results.
 
@@ -83,15 +84,19 @@ Not tested as an installed extension; that needs Chrome's Load unpacked, which t
 
 It uses your logged-in session to look up each listing you're shown, 2 at a time, on Marketplace search pages only. That's automated access, which is against Facebook's terms. Heavy use could get the account rate-limited or asked to verify.
 
+The search cleanup runs inside Facebook's page, so the options-page settings are handed to it there. Facebook's own code could read them, including any towns you list under **Only these towns**.
+
 ## How it works
 
 | File | Runs | Does |
 |---|---|---|
 | `manifest.json` | | Extension settings. Only asks for access to `www.facebook.com` and its own storage. |
-| `src/fixer.js` | inside Facebook's page, from the start of page load | Cleans up Facebook's search: quoted required words (in Facebook's replies and on the cards shown), no ads, local pickup only. |
-| `src/content.js` | on facebook.com, in the extension's sandbox | Looks up the cards shown, adds the distance line, orders and hides cards, and draws the settings bar. Keeps settings and a 24-hour cache of listing details in the extension's storage (Facebook can't clear it; entries older than a week are deleted). |
+| `src/fixer.js` | inside Facebook's page, from the start of page load | Cleans up Facebook's search: quoted required words (in Facebook's replies and on the cards shown), no ads, local pickup only. Inside the page it can't read the extension's storage, so it waits for `content.js` to pass its settings over (a DOM event, a few milliseconds into the page load) before it changes anything. If it's switched off, or no settings arrive within 5 seconds, it removes its hooks and leaves Facebook's searches alone. |
+| `src/content.js` | on facebook.com, in the extension's sandbox | Looks up the cards shown, adds the distance line, orders and hides cards, and draws the settings bar. Keeps settings and a 24-hour cache of listing details in the extension's storage (Facebook can't clear it; entries older than a week are deleted). Also reads the options-page settings at the start of each page load and hands them to `fixer.js`. |
+| `src/fixer-settings.js` | with `content.js`, and on the options page | The options-page settings' defaults, and the check that fills in anything missing or invalid. Stored under `fixer`. |
+| `src/options.html`, `src/options.js` | the options page | The **More settings** page. |
 | `src/page.js` | inside Facebook's page | Picks up Facebook's current listing-request format, so lookups keep working when Facebook changes it, and sends requests from the page if the extension can't send them itself. |
-| `src/background.js` | in the background | The toolbar button. |
+| `src/background.js` | in the background | The toolbar button, and opening the options page from the bar's **More settings** link. |
 
 Requests go only to `www.facebook.com`. Nothing is sent anywhere else.
 

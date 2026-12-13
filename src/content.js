@@ -19,6 +19,19 @@
 
   class FbError extends Error {} // problems worth showing the user as-is
 
+  // ---------- fixer.js settings (options page; defaults in fixer-settings.js) ----------
+  // fixer.js runs inside Facebook's page, which can't read the extension's storage. Its settings
+  // are read here, at the start of page load, and handed over in a DOM event as soon as they're in.
+  // fixer.js sends "mp-fix:ask" when it starts, in case it starts after that.
+  let fixerMsg = null;
+  const sendFixer = () => { if (fixerMsg) document.dispatchEvent(new CustomEvent('mp-fix:cfg', { detail: fixerMsg })); };
+  document.addEventListener('mp-fix:ask', sendFixer);
+  (async () => MP_FIXER_SETTINGS.load())()
+    .catch(() => ({ enabled: false })) // unreadable: leave Facebook's page alone
+    .then((f) => { fixerMsg = JSON.stringify(f); sendFixer(); });
+  // Content scripts can't open the options page themselves; background.js does it.
+  const openOptions = async () => chrome.runtime.sendMessage({ type: 'mp-search:options' });
+
   // ---------- Facebook request details (captured live when possible; these are fallbacks) ----------
   const PDP_NAME = 'MarketplacePDPContainerQuery';
   const FALLBACK = {
@@ -325,6 +338,7 @@
       <label><input type="checkbox" class="hideSkin"> Hide skin only</label>
       <label><input type="checkbox" class="hideFaulty"> Hide faulty</label>
       <span class="st"></span>
+      <button class="opts" type="button" title="Quoted words, ads, pickup only, and turning the search-page cleanup on or off" style="background:none;padding:0;text-decoration:underline;color:var(--secondary-text,#65676b)">More settings</button>
     </div>`;
     const $ = (s) => root.querySelector(s);
     const fill = () => {
@@ -344,6 +358,7 @@
     let flashUntil = 0;
     const flash = (msg) => { flashUntil = Date.now() + 6000; const st = $('.st'); st.textContent = msg; st.className = 'st err'; };
     const status = (msg, isErr) => { if (Date.now() < flashUntil) return; const st = $('.st'); if (st.textContent !== msg) st.textContent = msg; st.className = 'st' + (isErr ? ' err' : ''); };
+    $('.opts').onclick = () => openOptions().catch(() => flash(RELOAD_MSG));
     fill();
     return { host, root, status, focus: () => $('.loc').focus() };
   }
